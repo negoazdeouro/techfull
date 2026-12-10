@@ -2758,6 +2758,77 @@ body.menu-open { overflow: hidden; }
 (function () {
   "use strict";
 
+  /* ==========================================================================
+     CONFIG DO BANCO — cole aqui os dados do seu projeto Supabase.
+     Enquanto estiver vazio, o formulário guarda o pedido no próprio navegador
+     (modo local) e o painel importa esses pedidos na mesma máquina.
+     A chave anon é pública de propósito: ela só permite INSERIR pedidos.
+     ========================================================================== */
+  var TF_DB = {
+    url: "",       // ex.: "https://abcdefgh.supabase.co"
+    anonKey: "",   // ex.: "eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+    tabela: "pedidos"
+  };
+
+  var TF_SEQ_KEY = "tf_protocolo_seq";
+  var TF_LOCAL_KEY = "tf_pedidos_site";
+
+  function tfDbOn() {
+    return !!(TF_DB.url && TF_DB.anonKey && /^https?:\/\//i.test(TF_DB.url));
+  }
+
+  function tfNextProto() {
+    var n = 0;
+    try { n = parseInt(localStorage.getItem(TF_SEQ_KEY) || "0", 10) || 0; } catch (e) { n = 0; }
+    n += 1;
+    try { localStorage.setItem(TF_SEQ_KEY, String(n)); } catch (e) {}
+    return "TF-" + String(n).padStart(4, "0");
+  }
+
+  function tfLocalSave(pedido) {
+    var proto = tfNextProto();
+    var registro = Object.assign({}, pedido, {
+      protocolo: proto,
+      criado_em: new Date().toISOString()
+    });
+    try {
+      var atual = JSON.parse(localStorage.getItem(TF_LOCAL_KEY) || "[]");
+      if (!Array.isArray(atual)) atual = [];
+      atual.unshift(registro);
+      localStorage.setItem(TF_LOCAL_KEY, JSON.stringify(atual.slice(0, 300)));
+    } catch (e) { /* navegador sem armazenamento: só mostra o protocolo */ }
+    return proto;
+  }
+
+  function tfCloudSave(pedido) {
+    // Função do banco: insere e devolve o protocolo (o visitante não pode ler a tabela).
+    var url = TF_DB.url.replace(/\/+$/, "") + "/rest/v1/rpc/criar_pedido";
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "apikey": TF_DB.anonKey,
+        "Authorization": "Bearer " + TF_DB.anonKey,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        p_nome: pedido.nome,
+        p_whatsapp: pedido.whatsapp,
+        p_modelo: pedido.modelo,
+        p_defeito: pedido.defeito,
+        p_servico: pedido.servico,
+        p_origem: pedido.origem || "site"
+      })
+    }).then(function (r) {
+      if (!r.ok) throw new Error("Banco respondeu " + r.status);
+      return r.json();
+    }).then(function (data) {
+      var proto = typeof data === "string" ? data
+        : (data && (data.criar_pedido || data.protocolo)) || "";
+      if (!proto) throw new Error("Resposta sem protocolo");
+      return proto;
+    });
+  }
+
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var root = document.documentElement;
 
@@ -3135,14 +3206,32 @@ body.menu-open { overflow: hidden; }
 
       var nome = document.getElementById("nome").value.trim();
       var tel = document.getElementById("whatsapp").value.trim();
+      var modeloEl = document.getElementById("modelo");
+      var defEl = document.getElementById("defeito");
+      var detEl = document.getElementById("detalhes");
+      var modelo = modeloEl ? modeloEl.value.trim() : "";
+      var defOpt = defEl && defEl.selectedIndex >= 0 ? defEl.options[defEl.selectedIndex] : null;
+      var defKey = defEl ? defEl.value : "";
+      var defLabel = defOpt ? defOpt.textContent.trim() : defKey;
+      var detalhes = detEl ? detEl.value.trim() : "";
+
+      // pedido que vai para o banco (ou para o navegador, sem banco configurado)
+      var pedido = {
+        nome: nome,
+        whatsapp: tel,
+        modelo: modelo,
+        servico: defKey,
+        defeito: defLabel + (detalhes ? " — " + detalhes : ""),
+        status: "novo",
+        origem: "site"
+      };
 
       if (btnSend) {
         btnSend.disabled = true;
         btnSend.textContent = "Enviando…";
       }
 
-      window.setTimeout(function () {
-        var proto = "TF-" + (1000 + Math.floor(Math.random() * 9000));
+      function finalizar(proto) {
         var protoEl = document.getElementById("protocolo");
         var textEl = document.getElementById("success-text");
         var waBtn = document.getElementById("btn-whatsapp");
@@ -3154,8 +3243,7 @@ body.menu-open { overflow: hidden; }
         }
         if (waBtn) {
           waBtn.href = "https://wa.me/5521999568054?text=" + encodeURIComponent(
-            "Olá! Enviei um pedido de orçamento pelo site (protocolo " + proto + ", " +
-            document.getElementById("modelo").value.trim() + ") e queria acompanhar."
+            "Olá! Enviei um pedido de orçamento pelo site (protocolo " + proto + ", " + modelo + ") e queria acompanhar."
           );
         }
 
@@ -3170,7 +3258,25 @@ body.menu-open { overflow: hidden; }
           btnSend.disabled = false;
           btnSend.innerHTML = 'Enviar pedido <svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg>';
         }
-      }, 750);
+      }
+
+      var envio;
+      if (tfDbOn()) {
+        envio = tfCloudSave(pedido).catch(function (err) {
+          if (window.console && console.warn) {
+            console.warn("Pedido não chegou ao Supabase; guardando no navegador.", err);
+          }
+          return tfLocalSave(pedido);
+        });
+      } else {
+        envio = Promise.resolve(tfLocalSave(pedido));
+      }
+
+      envio.then(function (proto) {
+        window.setTimeout(function () { finalizar(proto || "TF-0000"); }, 550);
+      }, function () {
+        window.setTimeout(function () { finalizar(tfLocalSave(pedido)); }, 550);
+      });
     });
   }
 
