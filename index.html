@@ -967,6 +967,14 @@ body.menu-open { overflow: hidden; }
   color: var(--muted);
 }
 .form-success__proto b { color: var(--text); letter-spacing: 0.06em; }
+.form-success__aviso {
+  margin: 14px auto 0;
+  max-width: 34ch;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: #ffd0b8;
+}
+.form-success__aviso[hidden] { display: none; }
 .form-success__actions { display: grid; gap: 9px; margin-top: 22px; }
 .form-success__actions .btn { width: 100%; }
 @keyframes pop {
@@ -1909,12 +1917,13 @@ body.menu-open { overflow: hidden; }
             <div class="form-success__ico">
               <svg width="26" height="26" aria-hidden="true"><use href="#i-check"/></svg>
             </div>
-            <h3>Pedido recebido.</h3>
+            <h3 id="success-title">Pedido recebido.</h3>
             <p id="success-text">Um técnico vai te chamar no WhatsApp em até 15 minutos.</p>
             <p class="form-success__proto">Protocolo <b id="protocolo">TF-0000</b></p>
+            <p class="form-success__aviso" id="success-aviso" hidden></p>
             <div class="form-success__actions">
               <a class="btn btn--primary" id="btn-whatsapp" href="https://wa.me/5521999568054" target="_blank" rel="noopener">
-                Continuar no WhatsApp
+                <span id="btn-whatsapp-label">Continuar no WhatsApp</span>
                 <svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg>
               </a>
               <button class="btn btn--ghost" type="button" id="btn-novo">Enviar outro pedido</button>
@@ -3231,20 +3240,46 @@ body.menu-open { overflow: hidden; }
         btnSend.textContent = "Enviando…";
       }
 
-      function finalizar(proto) {
+      function finalizar(proto, entregue) {
         var protoEl = document.getElementById("protocolo");
         var textEl = document.getElementById("success-text");
+        var titleEl = document.getElementById("success-title");
+        var avisoEl = document.getElementById("success-aviso");
         var waBtn = document.getElementById("btn-whatsapp");
+        var waLabel = document.getElementById("btn-whatsapp-label");
+        var primeiroNome = nome.trim().split(/\s+/)[0];
         if (protoEl) protoEl.textContent = proto;
-        if (textEl) {
-          textEl.textContent = "Recebemos seu pedido, " + nome.trim().split(/\s+/)[0] +
-            ". Um técnico vai te chamar no WhatsApp " + tel +
-            " em até 15 minutos, dentro do horário de atendimento.";
-        }
-        if (waBtn) {
-          waBtn.href = "https://wa.me/5521999568054?text=" + encodeURIComponent(
-            "Olá! Enviei um pedido de orçamento pelo site (protocolo " + proto + ", " + modelo + ") e queria acompanhar."
-          );
+        if (entregue) {
+          if (titleEl) titleEl.textContent = "Pedido recebido.";
+          if (textEl) {
+            textEl.textContent = "Recebemos seu pedido, " + primeiroNome +
+              ". Um técnico vai te chamar no WhatsApp " + tel +
+              " em até 15 minutos, dentro do horário de atendimento.";
+          }
+          if (avisoEl) { avisoEl.hidden = true; avisoEl.textContent = ""; }
+          if (waLabel) waLabel.textContent = "Continuar no WhatsApp";
+          if (waBtn) {
+            waBtn.href = "https://wa.me/5521999568054?text=" + encodeURIComponent(
+              "Olá! Enviei um pedido de orçamento pelo site (protocolo " + proto + ", " + modelo + ") e queria acompanhar."
+            );
+          }
+        } else {
+          if (titleEl) titleEl.textContent = "Falta um passo: envie no WhatsApp";
+          if (textEl) {
+            textEl.textContent = "Seu pedido ficou salvo neste aparelho, mas a oficina ainda não recebeu. " +
+              "Toque no botão abaixo para mandar para a Tech Full — a mensagem já vai pronta, com o seu pedido.";
+          }
+          if (avisoEl) {
+            avisoEl.hidden = false;
+            avisoEl.textContent = "Sem o envio pelo WhatsApp não temos como garantir o atendimento.";
+          }
+          if (waLabel) waLabel.textContent = "Enviar pedido no WhatsApp";
+          if (waBtn) {
+            waBtn.href = "https://wa.me/5521999568054?text=" + encodeURIComponent(
+              "Olá! Pedido de orçamento pelo site (protocolo " + proto + ").\n" +
+              "Nome: " + nome + "\nWhatsApp: " + tel + "\nAparelho: " + modelo + "\nProblema: " + pedido.defeito
+            );
+          }
         }
 
         form.hidden = true;
@@ -3262,20 +3297,22 @@ body.menu-open { overflow: hidden; }
 
       var envio;
       if (tfDbOn()) {
-        envio = tfCloudSave(pedido).catch(function (err) {
+        envio = tfCloudSave(pedido).then(function (proto) {
+          return { proto: proto, entregue: true };
+        }).catch(function (err) {
           if (window.console && console.warn) {
             console.warn("Pedido não chegou ao Supabase; guardando no navegador.", err);
           }
-          return tfLocalSave(pedido);
+          return { proto: tfLocalSave(pedido), entregue: false };
         });
       } else {
-        envio = Promise.resolve(tfLocalSave(pedido));
+        envio = Promise.resolve({ proto: tfLocalSave(pedido), entregue: false });
       }
 
-      envio.then(function (proto) {
-        window.setTimeout(function () { finalizar(proto || "TF-0000"); }, 550);
+      envio.then(function (r) {
+        window.setTimeout(function () { finalizar(r.proto || "TF-0000", r.entregue); }, 550);
       }, function () {
-        window.setTimeout(function () { finalizar(tfLocalSave(pedido)); }, 550);
+        window.setTimeout(function () { finalizar(tfLocalSave(pedido), false); }, 550);
       });
     });
   }
